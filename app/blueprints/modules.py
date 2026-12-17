@@ -171,6 +171,43 @@ def api_annuaire():
     return jsonify(personnes=res[:30])
 
 
+@bp.post("/api/personnel")
+@csrf.exempt                          # appel serveur à serveur, authentifié par signature HMAC
+def api_personnel():
+    """Liste complète du personnel KPI (actifs et sortis), pour relier un module à la même personne.
+
+    Même authentification que /api/annuaire. Corps JSON : {} (ou {"ids": [..]} pour quelques personnes).
+    Réponse : {"personnes": [{id, nom, prenom, matricule, poste, entite, entites, actif}]}.
+    L'identifiant « id » est stable : c'est lui que le module conserve, pas le matricule
+    (un matricule n'est unique qu'à l'intérieur d'une entité).
+    """
+    from sqlalchemy.orm import selectinload
+    from ..models import Affectation, Employe
+    code = request.headers.get("X-Futura-Module", "")
+    corps = request.get_data(cache=True)
+    if not M.module(code) or M.module(code).get("interne") or not M.verifier_signature_module(
+            code, request.headers.get("X-Futura-Horodatage", ""), request.headers.get("X-Futura-Signature", ""), corps):
+        return jsonify(erreur="Demande non autorisée."), 403
+    ids = (request.get_json(silent=True) or {}).get("ids")
+    q = select(Employe).options(selectinload(Employe.entite),
+                                selectinload(Employe.affectations).selectinload(Affectation.departement),
+                                selectinload(Employe.affectations).selectinload(Affectation.projet))
+    if isinstance(ids, list):
+        q = q.where(Employe.id.in_([int(i) for i in ids if str(i).isdigit()][:500]))
+    from ..models import Entite
+    noms_entites = {x.id: x.nom for x in db.session.scalars(select(Entite))}
+    res = []
+    for e in db.session.scalars(q.order_by(Employe.nom, Employe.prenom)):
+        autres = set()
+        for a in e.affectations_actives:      # autres entités où la personne travaille aussi
+            eid = getattr(a.departement or a.projet, "entite_id", None)
+            if eid and eid != e.entite_id and eid in noms_entites:
+                autres.add(noms_entites[eid])
+        res.append(dict(id=e.id, nom=e.nom, prenom=e.prenom or "", matricule=e.matricule, poste=e.poste or "",
+                        entite=e.entite.nom if e.entite else "", entites=sorted(autres), actif=bool(e.actif)))
+    return jsonify(personnes=res)
+
+
 @bp.post("/api/ia")
 @csrf.exempt                          # appel serveur à serveur, authentifié par signature HMAC
 def api_ia():

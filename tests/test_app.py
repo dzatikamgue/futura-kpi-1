@@ -2378,3 +2378,25 @@ def test_annuaire_modules(app, monkeypatch):
     r = appel("chauffeur")
     assert any(x["source"] == "Flotte automobile" and x["nom"] == "Jean Chauffeur" for x in r.get_json()["personnes"])
     assert appel("NGUEMA", secret="mauvais").status_code == 403
+
+
+def test_api_personnel_modules(app, monkeypatch):
+    """Liste complète du personnel pour relier un module (Flotte) : signée, avec un identifiant stable."""
+    import hashlib, hmac, json, time
+    monkeypatch.setenv("MODULE_FLOTTE_URL", "https://flotte.exemple.cm")
+    monkeypatch.setenv("MODULE_FLOTTE_SECRET", "s2")
+
+    def appel(corps_dict, secret="s2", module="flotte"):
+        corps = json.dumps(corps_dict).encode()
+        ts = str(int(time.time()))
+        sig = hmac.new(secret.encode(), ts.encode() + b"." + corps, hashlib.sha256).hexdigest()
+        return app.test_client().post("/modules/api/personnel", data=corps, content_type="application/json",
+                                      headers={"X-Futura-Module": module, "X-Futura-Horodatage": ts, "X-Futura-Signature": sig})
+    r = appel({})
+    assert r.status_code == 200
+    p = r.get_json()["personnes"]
+    assert len(p) > 3 and all({"id", "nom", "prenom", "matricule", "poste", "entite", "actif"} <= set(x) for x in p)
+    un = p[0]["id"]
+    assert [x["id"] for x in appel({"ids": [un]}).get_json()["personnes"]] == [un]
+    assert appel({}, secret="mauvais").status_code == 403
+    assert appel({}, module="kpi").status_code == 403
