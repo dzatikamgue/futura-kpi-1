@@ -29,7 +29,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import formulaires as F
 from models import (MODES_PAIEMENT, ALERTE_BAIL_JOURS, ALERTE_DOC_JOURS, CATEGORIES_REPARATION, FOURNISSEURS, MIMES_AUTORISES,
                     MOTIFS_BILLET, OBJETS_PIECE, PERIODICITES, RENOUVELLEMENT, REPARATIONS_OUVERTES, ROLES,
-                    STATUTS_BILLET, STATUTS_REPARATION, TYPES_DOCUMENT, TYPES_ENERGIE, UNITES, URGENCES,
+                    STATUTS_BILLET, TYPES_DEPENSE_VOYAGE, STATUTS_REPARATION, TYPES_DOCUMENT, TYPES_ENERGIE, UNITES, URGENCES,
                     TYPES_ENTREPRISE, Billet, Document, Entreprise, FactureEnergie, Journal, Logement, Loyer, Parametre, Personne, Piece,
                     Reparation, SuiviReparation, User, aujourdhui, db, migrer, mois_ajoutes, now)
 
@@ -309,6 +309,50 @@ def purger_logements_importes():
     print(f"Purge : {len(sauvegarde)} logement(s) et {nb_loyers} paiement(s) supprimés ; {len(gardes)} conservé(s).", flush=True)
 
 
+def cle_nom(nom):
+    """Clé de rapprochement d'un nom : mots en majuscules, sans accents ni « épouse », dans n'importe quel ordre."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", nom or "").encode("ascii", "ignore").decode().upper()
+    mots = re.sub(r"[^A-Z ]", " ", s).split()
+    return " ".join(sorted(m for m in mots if m not in ("EPSE", "EP", "MR", "MME", "MRS", "ET", "AND")))
+
+
+def importer_billets(lignes):
+    """Billets / frais de voyage d'un suivi d'agence. Voyageur rapproché du personnel par son nom, créé sinon.
+
+    Une ligne déjà présente (même voyageur, même référence agence, même montant) n'est pas recréée.
+    """
+    if not lignes:
+        return
+    personnes = {cle_nom(p.nom): p for p in Personne.query.all()}
+    nb, nb_p, deja = 0, 0, 0
+    for x in lignes:
+        nom = re.sub(r"\s+", " ", str(x.get("passager") or "")).strip()
+        if not nom or not x.get("date"):
+            continue
+        cle = cle_nom(nom)
+        p = personnes.get(cle)
+        if p is None:
+            p = Personne(nom=nom, actif=True, notes="Créé à l'import du suivi des billets d'avion.")
+            db.session.add(p)
+            db.session.flush()
+            personnes[cle] = p
+            nb_p += 1
+        if Billet.query.filter_by(personne_id=p.id, reservation=x.get("reference"), montant=x.get("montant"),
+                                  date_depart=date.fromisoformat(x["date"])).first():
+            deja += 1
+            continue
+        db.session.add(Billet(
+            personne_id=p.id, motif=x.get("motif") or "autre", type_depense=x.get("type") or "billet",
+            depart=(x.get("depart") or "—")[:80], arrivee=(x.get("arrivee") or "—")[:80],
+            date_depart=date.fromisoformat(x["date"]), compagnie=(x.get("compagnie") or None),
+            reservation=(x.get("reference") or None), agence=x.get("agence"), bon_od=x.get("bon_od"),
+            paye=x.get("paye"), montant=x.get("montant"), statut="emis", notes=x.get("notes")))
+        nb += 1
+    db.session.commit()
+    print(f"Import billets : {nb} ligne(s) créée(s), {deja} déjà présente(s), {nb_p} voyageur(s) ajouté(s) au personnel.", flush=True)
+
+
 def import_initial():
     """Import ponctuel transmis par la variable d'environnement IMPORT_VISAS (JSON en base64, jamais dans le code).
 
@@ -332,6 +376,7 @@ def import_initial():
     except Exception:
         print("Import initial : variable IMPORT_VISAS illisible, rien n'est importé.", flush=True)
         return
+    importer_billets(donnees.get("billets") or [])
     # Logements (bâtiment + n° d'appartement) : créés s'ils n'existent pas encore
     nb_l = 0
     champs_l = ("batiment", "numero", "residents", "mode_paiement", "type_logement", "ville", "loyer", "charges",
@@ -726,7 +771,7 @@ def register_filters(app):
             if fins:
                 loyers_notif = dict(total=len(fins), echus=sum(1 for l in fins if l.jours_avant_fin < 0), premier=fins[0])
         return dict(ROLES=ROLES, SOUS_MODULES=SOUS_MODULES, TYPES_DOCUMENT=TYPES_DOCUMENT,
-                    RENOUVELLEMENT=RENOUVELLEMENT, MOTIFS_BILLET=MOTIFS_BILLET, STATUTS_BILLET=STATUTS_BILLET,
+                    RENOUVELLEMENT=RENOUVELLEMENT, MOTIFS_BILLET=MOTIFS_BILLET, STATUTS_BILLET=STATUTS_BILLET, TYPES_DEPENSE_VOYAGE=TYPES_DEPENSE_VOYAGE,
                     TYPES_ENERGIE=TYPES_ENERGIE, UNITES=UNITES, FOURNISSEURS=FOURNISSEURS,
                     STATUTS_REPARATION=STATUTS_REPARATION, URGENCES=URGENCES, PERIODICITES=PERIODICITES,
                     PORTAIL_URL=(os.environ.get("PORTAIL_URL") or "").strip() or None,
@@ -1008,7 +1053,16 @@ def register_routes(app):
         a_venir = valides.filter(Billet.date_depart >= auj, Billet.statut.in_(("reserve", "emis"))) \
             .order_by(Billet.date_depart).all()
         ce_mois = [b for b in annee if b.date_depart.replace(day=1) == auj.replace(day=1)]
+        non_regles = valides.filter(Billet.paye.is_(False)).all()
+        agences = defaultdict(lambda: [0, 0, 0])
+        for b in annee:
+            a = agences[b.agence or "Sans agence"]
+            a[0] += 1
+            a[1] += b.montant or 0
+            if b.paye is False:
+                a[2] += b.montant or 0
         kpis = dict(a_venir=len(a_venir), sous_30=sum(1 for b in a_venir if (b.date_depart - auj).days <= 30),
+                    non_regle=sum(b.montant or 0 for b in non_regles), non_regle_nb=len(non_regles),
                     annee_nb=len(annee), annee_cout=sum(b.montant or 0 for b in annee),
                     mois_nb=len(ce_mois), mois_cout=sum(b.montant or 0 for b in ce_mois),
                     reserves=sum(1 for b in a_venir if b.statut == "reserve"))
@@ -1023,6 +1077,7 @@ def register_routes(app):
         evolution = [(mois_libelle(m, court=True), sum(b.montant or 0 for b in valides.filter(
             Billet.date_depart >= m, Billet.date_depart < mois_ajoutes(m, 1)))) for m in mois]
         return render_template("tdb_billets.html", kpis=kpis, a_venir=a_venir[:10], annee=auj.year,
+                               agences=sorted(agences.items(), key=lambda kv: -kv[1][1]),
                                par_motif=sorted(par_motif.items(), key=lambda kv: -kv[1][1]),
                                par_dest=sorted(par_dest.items(), key=lambda kv: -kv[1][0])[:8],
                                evolution=evolution, max_evo=max([v for _, v in evolution] + [1]))
@@ -1608,11 +1663,20 @@ def register_routes(app):
             q = q.filter(Billet.date_depart >= date(a, 1, 1), Billet.date_depart <= date(a, 12, 31))
         if (request.args.get("personne") or "").isdigit():
             q = q.filter(Billet.personne_id == int(request.args["personne"]))
+        if request.args.get("agence"):
+            q = q.filter(Billet.agence == request.args["agence"])
+        if request.args.get("type") in TYPES_DEPENSE_VOYAGE:
+            q = q.filter(Billet.type_depense == request.args["type"])
+        if request.args.get("paiement") == "non_regle":
+            q = q.filter(or_(Billet.paye.is_(False), Billet.paye.is_(None)))
+        elif request.args.get("paiement") == "regle":
+            q = q.filter(Billet.paye.is_(True))
         r = recherche()
         if r:
             like = f"%{r}%"
             q = q.filter(or_(Personne.nom.ilike(like), Billet.arrivee.ilike(like), Billet.depart.ilike(like),
-                             Billet.compagnie.ilike(like), Billet.reservation.ilike(like)))
+                             Billet.compagnie.ilike(like), Billet.reservation.ilike(like), Billet.bon_od.ilike(like),
+                             Billet.notes.ilike(like)))
         return q.order_by(Billet.date_depart.asc() if quand == "a_venir" else Billet.date_depart.desc(), Billet.id)
 
     @app.route("/billets")
@@ -1623,18 +1687,22 @@ def register_routes(app):
         page = q.paginate(page=args_page(), per_page=PAR_PAGE, error_out=False)
         annees = sorted({b.date_depart.year for b in Billet.query.with_entities(Billet.date_depart)}
                         | {aujourdhui().year}, reverse=True)
-        return render_template("billets.html", page=page, total=total, annees=annees, module=SOUS_MODULES["billets"])
+        agences = [a for (a,) in db.session.query(Billet.agence).filter(Billet.agence.isnot(None)).distinct().order_by(Billet.agence)]
+        return render_template("billets.html", page=page, total=total, annees=annees, agences=agences,
+                               module=SOUS_MODULES["billets"])
 
     @app.route("/billets/export")
     @lecture
     def billets_export():
-        lignes = [[b.personne.nom, b.personne.entreprise_nom, MOTIFS_BILLET.get(b.motif, b.motif), b.depart, b.arrivee,
-                   b.date_depart, b.date_retour, b.compagnie, b.reservation, b.classe,
-                   STATUTS_BILLET.get(b.statut, b.statut), b.montant] for b in requete_billets()]
+        lignes = [[b.personne.nom, b.personne.entreprise_nom, TYPES_DEPENSE_VOYAGE.get(b.type_depense, b.type_depense),
+                   MOTIFS_BILLET.get(b.motif, b.motif), b.depart, b.arrivee,
+                   b.date_depart, b.date_retour, b.compagnie, b.agence, b.reservation, b.bon_od,
+                   STATUTS_BILLET.get(b.statut, b.statut), {True: "Réglé", False: "Non réglé"}.get(b.paye, ""), b.montant]
+                  for b in requete_billets()]
         return exporter_excel("billets", "Billets d'avion", [
-            "Voyageur", "Entreprise", "Motif", "Départ", "Destination", "Date de départ", "Date de retour", "Compagnie",
-            "PNR", "Classe", "Statut", "Prix"], lignes, formats={5: "date", 6: "date", 11: "fcfa"},
-            largeurs=[26, 18, 16, 14, 16, 13, 13, 18, 10, 12, 14, 14], total_col=11)
+            "Voyageur", "Entreprise", "Type", "Motif", "Départ", "Destination", "Date", "Date de retour", "Compagnie",
+            "Agence", "Référence", "Bon OD", "Statut", "Paiement", "Montant"], lignes, formats={6: "date", 7: "date", 14: "fcfa"},
+            largeurs=[26, 16, 14, 14, 12, 16, 12, 12, 18, 12, 14, 16, 12, 11, 14], total_col=14)
 
     def formulaire_billet(b=None):
         champs = F.champs_billet(options_personnes)
@@ -1651,6 +1719,8 @@ def register_routes(app):
                     b = Billet(cree_par_id=current_user.id)
                     db.session.add(b)
                 F.appliquer(champs, b, val)
+                b.paye = {"1": True, "0": False}.get(str(val.get("paye") or ""))
+                b.type_depense = b.type_depense or "billet"
                 db.session.flush()
                 rattacher(pieces, "billet", b.id)
                 journaliser(f"Billet {'enregistré' if nouveau else 'modifié'}", b.personne.nom,
@@ -1660,6 +1730,7 @@ def register_routes(app):
                 return redirect(url_for("billet_fiche", bid=b.id))
         else:
             f, err = F.depuis_objet(champs, b), {}
+            f["paye"] = {True: "1", False: "0"}.get(b.paye, "") if b else ""
             if b is None and request.args.get("personne", "").isdigit():
                 f["personne_id"] = request.args["personne"]
         compagnies = [c for (c,) in db.session.query(Billet.compagnie).filter(Billet.compagnie.isnot(None))
@@ -1668,7 +1739,9 @@ def register_routes(app):
                                titre="Modifier le billet" if b else "Nouveau billet d'avion",
                                listes={"compagnies": compagnies or ["Air France", "Brussels Airlines", "Ethiopian Airlines",
                                                                     "Turkish Airlines", "Emirates", "Royal Air Maroc",
-                                                                    "Camair-Co", "ASKY"]},
+                                                                    "Camair-Co", "ASKY"],
+                                       "agences": [a for (a,) in db.session.query(Billet.agence).filter(Billet.agence.isnot(None))
+                                                   .distinct().order_by(Billet.agence)] or ["HARIOM", "BLUEBERRY", "SATGURU"]},
                                ariane=[("Billets d'avion", url_for("billets"))],
                                retour=url_for("billet_fiche", bid=b.id) if b else url_for("billets"))
 

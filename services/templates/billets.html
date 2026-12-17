@@ -14,6 +14,9 @@
   <form class="filtres-form" method="get">
     <input type="hidden" name="quand" value="{{ request.args.get('quand', 'a_venir') }}">
     <select name="motif" data-auto-submit aria-label="Motif"><option value="">Tous les motifs</option>{% for k, v in MOTIFS_BILLET.items() %}<option value="{{ k }}" {{ 'selected' if request.args.get('motif') == k }}>{{ v }}</option>{% endfor %}</select>
+    <select name="type" data-auto-submit aria-label="Type"><option value="">Tous les types</option>{% for k, v in TYPES_DEPENSE_VOYAGE.items() %}<option value="{{ k }}" {{ 'selected' if request.args.get('type') == k }}>{{ v }}</option>{% endfor %}</select>
+    {% if agences %}<select name="agence" data-auto-submit aria-label="Agence"><option value="">Toutes les agences</option>{% for a in agences %}<option {{ 'selected' if request.args.get('agence') == a }}>{{ a }}</option>{% endfor %}</select>{% endif %}
+    <select name="paiement" data-auto-submit aria-label="Paiement"><option value="">Réglés et non réglés</option><option value="non_regle" {{ 'selected' if request.args.get('paiement') == 'non_regle' }}>Non réglés</option><option value="regle" {{ 'selected' if request.args.get('paiement') == 'regle' }}>Réglés</option></select>
     <select name="annee" data-auto-submit aria-label="Année"><option value="">Toutes les années</option>{% for a in annees %}<option value="{{ a }}" {{ 'selected' if request.args.get('annee') == a|string }}>{{ a }}</option>{% endfor %}</select>
     <span class="recherche">{{ icon('search', 16) }}<input name="q" value="{{ request.args.get('q', '') }}" placeholder="Voyageur, destination, PNR…" aria-label="Rechercher"></span>
   </form>
@@ -22,22 +25,22 @@
 {% if page.items %}
 <div class="carte carte-table"><div class="table-conteneur">
 <table class="table">
-  <thead><tr><th>Voyageur</th><th>Trajet</th><th>Départ</th><th>Retour</th><th>Motif</th><th>Compagnie</th><th>Statut</th><th class="num">Prix</th></tr></thead>
+  <thead><tr><th>Voyageur</th><th>Trajet</th><th>Date</th><th>Motif</th><th>Compagnie · agence</th><th>Statut · paiement</th><th class="num">Montant</th></tr></thead>
   <tbody>
   {% for b in page.items %}
   <tr class="ligne-cliquable" data-href="{{ url_for('billet_fiche', bid=b.id) }}">
     <td class="col-fixe"><a class="lien" href="{{ url_for('billet_fiche', bid=b.id) }}"><strong>{{ b.personne.nom }}</strong></a></td>
     <td class="nowrap">{{ b.depart }} → {{ b.arrivee }}{% if b.date_retour %} <span class="muted">⇄</span>{% endif %}</td>
     <td class="nowrap">{{ b.date_depart|date }}{% if b.a_venir %}{% set j = (b.date_depart - aujourdhui).days %}<br><span class="petit {{ 'texte-alerte' if j <= 7 else 'muted' }}">{{ "aujourd'hui" if j == 0 else 'dans ' ~ j ~ ' j' }}</span>{% endif %}</td>
-    <td class="nowrap">{{ b.date_retour|date }}</td>
-    <td>{{ MOTIFS_BILLET[b.motif] }}</td>
-    <td>{{ b.compagnie or '—' }}{% if b.reservation %}<br><span class="muted petit">PNR {{ b.reservation }}</span>{% endif %}</td>
-    <td><span class="badge badge-billet-{{ b.statut }}">{{ STATUTS_BILLET[b.statut] }}</span></td>
+    <td>{{ MOTIFS_BILLET[b.motif] }}{% if b.type_depense != 'billet' %}<br><span class="muted petit">{{ TYPES_DEPENSE_VOYAGE[b.type_depense] }}</span>{% endif %}</td>
+    <td>{{ b.compagnie or '—' }}{% if b.agence or b.reservation %}<br><span class="muted petit">{{ b.agence or '' }}{{ ' · ' if b.agence and b.reservation }}{{ b.reservation or '' }}</span>{% endif %}</td>
+    <td><span class="badge badge-billet-{{ b.statut }}">{{ STATUTS_BILLET[b.statut] }}</span>
+      {% if b.paye is true %}<br><span class="badge badge-ok mt-1">Réglé</span>{% elif b.paye is false %}<br><span class="badge badge-alerte mt-1">Non réglé</span>{% endif %}</td>
     <td class="num">{{ b.montant|fcfa }}</td>
   </tr>
   {% endfor %}
   </tbody>
-  <tfoot><tr><td colspan="7">{{ page.total }} billet{{ 's' if page.total > 1 }} (hors annulés dans le total)</td><td class="num"><strong>{{ total|fcfa }}</strong></td></tr></tfoot>
+  <tfoot><tr><td colspan="6">{{ page.total }} billet{{ 's' if page.total > 1 }} (hors annulés dans le total)</td><td class="num"><strong>{{ total|fcfa }}</strong></td></tr></tfoot>
 </table></div></div>
 {{ pagination(page) }}
 {% else %}

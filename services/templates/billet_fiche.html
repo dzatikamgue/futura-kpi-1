@@ -19,7 +19,11 @@
         <dt>Voyageur</dt><dd><a class="lien" href="{{ url_for('personne_fiche', pid=b.personne.id) }}">{{ b.personne.nom }}</a></dd>
         <dt>Statut</dt><dd><span class="badge badge-billet-{{ b.statut }}">{{ STATUTS_BILLET[b.statut] }}</span></dd>
         <dt>Compagnie</dt><dd>{{ b.compagnie or '—' }}</dd>
-        <dt>Réservation (PNR)</dt><dd>{{ b.reservation or '—' }}</dd>
+        <dt>Type de dépense</dt><dd>{{ TYPES_DEPENSE_VOYAGE.get(b.type_depense, b.type_depense) }}</dd>
+        <dt>Agence</dt><dd>{{ b.agence or '—' }}</dd>
+        <dt>Référence</dt><dd>{{ b.reservation or '—' }}</dd>
+        <dt>Bon OD</dt><dd>{{ b.bon_od or '—' }}</dd>
+        <dt>Paiement finance</dt><dd>{% if b.paye is true %}<span class="badge badge-ok">Réglé</span>{% elif b.paye is false %}<span class="badge badge-alerte">Non réglé</span>{% else %}<span class="muted">Inconnu</span>{% endif %}</dd>
         <dt>Classe</dt><dd>{{ b.classe or '—' }}</dd>
         <dt>Prix</dt><dd class="gros">{{ b.montant|fcfa }}</dd>
         {% if b.notes %}<dt>Notes</dt><dd class="pre">{{ b.notes }}</dd>{% endif %}

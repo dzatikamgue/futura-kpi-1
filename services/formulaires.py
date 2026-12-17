@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 
 from flask import request
 
-from models import (CATEGORIES_REPARATION, CHARGES, MODES_PAIEMENT, CLASSES, MODES_PAIEMENT, MOTIFS_BILLET, PERIODICITES, RENOUVELLEMENT,
+from models import (CATEGORIES_REPARATION, CHARGES, MODES_PAIEMENT, CLASSES, MODES_PAIEMENT, MOTIFS_BILLET, TYPES_DEPENSE_VOYAGE, PERIODICITES, RENOUVELLEMENT,
                     ROLES, STATUTS_BILLET, STATUTS_REPARATION, TYPES_LOGEMENT, URGENCES, VILLES)
 
 class Invalide(ValueError):
@@ -204,6 +204,7 @@ def champs_document(personnes):
 def champs_billet(personnes):
     return [
         C("personne_id", "Voyageur", "choix", requis=True, options=personnes, entier=True, recherche=True),
+        C("type_depense", "Type de dépense", "choix", options=paires(TYPES_DEPENSE_VOYAGE), vide=None, defaut="billet"),
         C("motif", "Motif", "choix", requis=True, options=paires(MOTIFS_BILLET), defaut="conge"),
         C("depart", "Ville de départ", requis=True, max_long=80, defaut="Douala"),
         C("arrivee", "Destination", requis=True, max_long=80),
@@ -214,6 +215,9 @@ def champs_billet(personnes):
         C("classe", "Classe", "choix", options=paires(CLASSES), vide=None, defaut="Économique"),
         C("montant", "Prix du billet", "montant", aide="En FCFA"),
         C("statut", "Statut", "choix", requis=True, options=paires(STATUTS_BILLET), vide=None, defaut="emis"),
+        C("agence", "Agence de voyage", max_long=60, liste="agences"),
+        C("bon_od", "Bon OD (finance)", max_long=40, aide="Ex. OD/2026/07/0110"),
+        C("paye", "Paiement finance", "choix", options=[("1", "Réglé"), ("0", "Non réglé")], vide="— Inconnu —"),
         C("notes", "Notes", "zone", plein=True),
     ]
 

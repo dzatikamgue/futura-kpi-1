@@ -701,3 +701,23 @@ def test_synthese_logements_par_ville(app):
     assert "1 000 000" in rh.get("/logements").get_data(as_text=True)    # caution dans la liste
     sep = rh.get("/logements?charges=separees").get_data(as_text=True)
     assert "Charges / mois" in sep and "270 000" in sep             # loyer hors charges (300 000 − 30 000)
+
+
+def test_import_billets_agence(app):
+    from app import importer_billets
+    from models import Billet, Personne, db
+    lignes = [dict(passager="AGENT TEST UN", date="2026-03-10", depart="DLA", arrivee="BEY-DLA", compagnie="Ethiopian",
+                   montant=780000, reference="ITI0001", bon_od="OD/2026/03/0001", paye=True, agence="AGENCE A",
+                   type="billet", motif="autre"),
+              dict(passager="UN AGENT TEST", date="2026-07-01", depart="—", arrivee="Hôtel", montant=50000,
+                   reference="MHI0001", paye=False, agence="AGENCE A", type="hotel", motif="autre")]
+    with app.app_context():
+        importer_billets(lignes)
+        importer_billets(lignes)                                   # rejoué : aucun doublon
+        assert Billet.query.count() == 2
+        assert Personne.query.filter(Personne.nom.in_(["AGENT TEST UN", "UN AGENT TEST"])).count() == 1
+    rh = client(app, "rh")
+    page = rh.get("/billets?quand=tous&paiement=non_regle").get_data(as_text=True)
+    assert "Non réglé" in page and "AGENCE A" in page
+    tdb = rh.get("/billets/tableau-de-bord").get_data(as_text=True)
+    assert "Non réglé aux agences" in tdb and "Par agence" in tdb

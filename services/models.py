@@ -47,6 +47,8 @@ RENOUVELLEMENT = {"": "Aucune démarche", "a_lancer": "À lancer", "en_cours": "
 MOTIFS_BILLET = {"arrivee": "Prise de poste", "conge": "Congé", "mission": "Mission",
                  "retour_definitif": "Retour définitif", "famille": "Famille / rapprochement", "autre": "Autre"}
 STATUTS_BILLET = {"reserve": "Réservé", "emis": "Émis", "utilise": "Voyage effectué", "annule": "Annulé"}
+TYPES_DEPENSE_VOYAGE = {"billet": "Billet d'avion", "changement": "Frais de changement", "hotel": "Hôtel",
+                        "visa": "Visa / assurance", "location": "Location de voiture", "autre": "Autre"}
 CLASSES = ["Économique", "Premium", "Affaires", "Première"]
 
 TYPES_LOGEMENT = ["Appartement", "Studio", "Villa", "Chambre", "Autre"]
@@ -265,6 +267,10 @@ class Billet(Tracable, db.Model):
     classe = db.Column(db.String(20), default="Économique")
     montant = db.Column(db.BigInteger)
     statut = db.Column(db.String(20), nullable=False, default="emis")
+    type_depense = db.Column(db.String(20), nullable=False, default="billet")
+    agence = db.Column(db.String(60))                 # agence de voyage (HARIOM, BLUEBERRY…)
+    bon_od = db.Column(db.String(40))                 # n° d'ordre de dépense (finance)
+    paye = db.Column(db.Boolean)                      # réglé par la finance (vide = inconnu)
     notes = db.Column(db.Text)
     cree_par_id = db.Column(db.Integer, db.ForeignKey("utilisateurs.id"))
 
@@ -672,6 +678,8 @@ def migrer():
                       ("mode_paiement", "VARCHAR(60)"), ("date_entree", "DATE"), ("montant_periode", "BIGINT"),
                       ("prochaine_debut", "DATE"), ("prochaine_fin", "DATE")],
         "loyers": [("montant_charges", "BIGINT"), ("du", "DATE"), ("au", "DATE")],
+        "billets": [("type_depense", "VARCHAR(20) NOT NULL DEFAULT 'billet'"), ("agence", "VARCHAR(60)"),
+                    ("bon_od", "VARCHAR(40)"), ("paye", "BOOLEAN")],
     }
     insp = inspect(db.engine)
     with db.engine.begin() as cx:
